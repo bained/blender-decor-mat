@@ -1,4 +1,4 @@
-# Decor Material — материали за мебелни детайли от една снимка
+﻿# Decor Material — материали за мебелни детайли от една снимка
 
 Blender add-on, който превръща **една снимка на декор** (EGGER, HPL, ламинат, фурнир…) в
 готов, реалистичен материал за ПДЧ/МДФ детайли — с **реален физически мащаб в метри**,
@@ -49,6 +49,7 @@ Blender add-on, който превръща **една снимка на дек�
 
 Всички стойности остават в панела, така че после можете да променяте и да натискате
 **Refresh Active Material**, без да създавате нов материал.
+
 
 ---
 
@@ -165,25 +166,26 @@ Wrangler. След като материалът е създаден, может
 - `Ctrl+Shift+T` — да добавите normal/roughness/AO карти, ако някой ден имате такива,
 - `Alt+S` / `Alt+X` — бързи връзки и премахване на възли.
 
+
 ---
 
 ## Тестове
 
-```bash
+```powershell
 # 151 проверки (unit + integration, headless)
-blender --background --factory-startup --python tests/run_tests.py
+& 'V:\installed\blender-5.2.3-windows-x64\blender.exe' --background --factory-startup --python tests\run_tests.py
 
 # доказва, че слайдерите се прилагат БЕЗ Refresh (рендер преди/след)
-blender --background --factory-startup --python tests/render_live_check.py
+& 'V:\installed\blender-5.2.3-windows-x64\blender.exe' --background --factory-startup --python tests\render_live_check.py
 
 # инсталация / включване / изключване през реалния add-on pipeline
-blender --background --factory-startup --python tests/check_addon_pipeline.py
+& 'V:\installed\blender-5.2.3-windows-x64\blender.exe' --background --factory-startup --python tests\check_addon_pipeline.py
 
 # инсталация от zip (еквивалент на Install from Disk)
-blender --background --factory-startup --python tests/check_zip_install.py
+& 'V:\installed\blender-5.2.3-windows-x64\blender.exe' --background --factory-startup --python tests\check_zip_install.py
 
 # синтактична проверка без Blender
-python tools/check_syntax.py
+& 'V:\installed\blender-5.2.3-windows-x64\5.2\python\bin\python.exe' tools\check_syntax.py
 ```
 
 Резултатите се записват в `tests/test_results.txt`.
@@ -202,9 +204,8 @@ decor_material_addon/
 ├─ operators.py           create / refresh / load / apply
 └─ ui.py                  панели в 3D Viewport и Shader Editor
 tests/                    headless тестове, zip тест и preview рендер
-tools/                    check_syntax.py, make_zip.py, verify_zip.py
+tools/                    check_syntax.py, make_zip.py
 dist/                     готовият за инсталация zip
-docs/                     изображения за README
 ```
 
 ---

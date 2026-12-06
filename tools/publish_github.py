@@ -35,6 +35,7 @@ SKIP_SUFFIXES = (".pyc", ".pyo", ".blend1")
 SKIP_PATHS = {
     "tests/test_results.txt",
     "decor_material.py",  # legacy reference script, kept locally only
+    ".gh_token",          # local secret, never pushed
 }
 
 
@@ -86,6 +87,9 @@ def iter_files():
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_NAMES)
         for name in sorted(filenames):
             if name.endswith(SKIP_SUFFIXES):
+                continue
+            # Skip local scratch files (probe logs, payloads, token file...).
+            if name.startswith("_"):
                 continue
             absolute = os.path.join(dirpath, name)
             relative = os.path.relpath(absolute, ROOT).replace("\\", "/")
@@ -194,3 +198,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

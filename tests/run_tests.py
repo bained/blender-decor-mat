@@ -204,3 +204,109 @@ def same_node(a, b):
     if a is None or b is None:
         return False
     return a.as_pointer() == b.as_pointer()
+
+
+def test_operator_create(addon, image_path):
+    from decor_material_addon.constants import NODE_NAMES
+
+    obj = new_scene_with_cube()
+    settings = bpy.context.scene.decor_material
+    settings.image_path = image_path
+    settings.material_name = "Egger_Test"
+    settings.plate_preset = "EGGER_2800_2070"
+    settings.plate_width = 2.80
+    settings.plate_height = 2.07
+    settings.coord_mode = "UV"
+    settings.orientation = "0"
+    settings.flip_x = False
+    settings.flip_y = False
+    settings.tile_x = 1.0
+    settings.tile_y = 1.0
+    settings.base_roughness = 0.33
+    settings.roughness_variation = 0.10
+
+    result = bpy.ops.decor.create_from_image(
+        filepath=image_path, material_name="Egger_Test", plate_width=2.80, plate_height=2.07,
+    )
+    check("operator finished", result == {"FINISHED"}, repr(result))
+
+    material = obj.active_material
+    check("material created", material is not None)
+    if material is None:
+        return
+
+    check("material name respected", material.name == "Egger_Test", material.name)
+    check("material assigned to object", len(obj.data.materials) == 1)
+
+    tree = material.node_tree
+    nodes = tree.nodes
+    for key in ("texcoord", "mapping_tex", "mapping_rot", "image", "bsdf", "output",
+                "noise", "noise_mapping", "map_range"):
+        check("node '%s' exists" % NODE_NAMES[key], NODE_NAMES[key] in nodes)
+
+    tex = nodes[NODE_NAMES["image"]]
+    bsdf = nodes[NODE_NAMES["bsdf"]]
+    map_range = nodes[NODE_NAMES["map_range"]]
+    noise = nodes[NODE_NAMES["noise"]]
+    mapping_tex = nodes[NODE_NAMES["mapping_tex"]]
+    mapping_rot = nodes[NODE_NAMES["mapping_rot"]]
+    noise_map = nodes[NODE_NAMES["noise_mapping"]]
+    texcoord = nodes[NODE_NAMES["texcoord"]]
+
+    # Image / colorspace / packing
+    check("image loaded", tex.image is not None)
+    if tex.image is not None:
+        check("image colorspace sRGB", tex.image.colorspace_settings.name == "sRGB",
+              tex.image.colorspace_settings.name)
+        check("image size 64x64", tuple(tex.image.size) == (64, 64), str(tuple(tex.image.size)))
+        check("image path matches", os.path.normcase(bpy.path.abspath(tex.image.filepath)) ==
+              os.path.normcase(image_path), tex.image.filepath)
+        check("image packed", tex.image.packed_file is not None)
+
+    # Links
+    check("Base Color <- image", same_node(_linked_from(bsdf, "Base Color"), tex))
+    check("Roughness <- map range", same_node(_linked_from(bsdf, "Roughness"), map_range))
+    check("Map Range value <- noise", same_node(_linked_from(map_range, "Value"), noise))
+    check("Noise <- noise mapping", same_node(_linked_from(noise, "Vector"), noise_map))
+    check("Image <- grain mapping", same_node(_linked_from(tex, "Vector"), mapping_rot))
+    check("mapping chain", same_node(_linked_from(mapping_rot, "Vector"), mapping_tex))
+    check("TexCoord UV mode", same_node(texcoord.outputs["UV"].links[0].to_node, mapping_tex))
+    check("shader output connected", nodes[NODE_NAMES["output"]].inputs["Surface"].is_linked)
+
+    # Scale in UV mode: one UV unit = one board repetition.
+    check("UV mapping scale", tuple(mapping_tex.inputs["Scale"].default_value) == (1.0, 1.0, 1.0),
+          str(tuple(mapping_tex.inputs["Scale"].default_value)))
+    check("UV mapping vector type", mapping_tex.vector_type == "POINT", mapping_tex.vector_type)
+    check("grain rotation 0", approx(mapping_rot.inputs["Rotation"].default_value[2], 0.0))
+
+    # Roughness range
+    check("map range clamped", map_range.clamp is True)
+    to_min = map_range.inputs["To Min"].default_value
+    to_max = map_range.inputs["To Max"].default_value
+    check("roughness bounds kept in [0,1]", 0.0 <= to_min <= 1.0 and 0.0 <= to_max <= 1.0,
+          "%.3f..%.3f" % (to_min, to_max))
+    check("roughness base honoured", approx(to_min, 0.23, 1e-4) and approx(to_max, 0.43, 1e-4),
+          "%.3f..%.3f" % (to_min, to_max))
+
+    # The noise must NOT share the board scale of the texture mapping.
+    noise_scale = tuple(noise_map.inputs["Scale"].default_value)
+    check("noise mapping differs from texture mapping", noise_scale != (1.0, 1.0, 1.0), str(noise_scale))
+    check("noise stretched along grain", noise_scale[0] > noise_scale[1], str(noise_scale))
+    check("noise node scale is 1", approx(noise.inputs["Scale"].default_value, 1.0))
+
+    # Principled inputs use names, never indices.
+    check("specular input exists", "Specular IOR Level" in bsdf.inputs)
+    check("metallic is 0", approx(bsdf.inputs["Metallic"].default_value, 0.0))
+
+    # Persisted settings
+    from decor_material_addon.constants import PROP_KEYS
+    check("settings persisted on node tree", PROP_KEYS["image_path"] in tree.keys())
+    check("persisted base roughness", approx(tree[PROP_KEYS["base_roughness"]], 0.33, 1e-4))
+
+    # No leftover default nodes: exactly one Principled BSDF and one output.
+    principled = [n for n in nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"]
+    outputs = [n for n in nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
+    check("single Principled BSDF node", len(principled) == 1, str([n.name for n in principled]))
+    check("single material output node", len(outputs) == 1, str([n.name for n in outputs]))
+    check("node names are exact", all(name in nodes for name in NODE_NAMES.values()),
+          str([name for name in NODE_NAMES.values() if name not in nodes]))

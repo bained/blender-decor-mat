@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.pytest_cache/
+
+# Blender
+*.blend1
+*.blend2
+*.blend@
+
+# Test artefacts (regenerate with tests/run_tests.py)
+tests/test_results.txt
+tests/output/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store

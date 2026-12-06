@@ -21,3 +21,7 @@ tests/output/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Local secrets (never commit)
+.gh_token
+*.token

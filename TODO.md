@@ -1,154 +1,202 @@
-# TODO / Roadmap — Decor Material
+﻿# TODO — EGGER Decor → Blender Material
 
 > **Code convention:** all code, comments and docstrings are in **English**.
-> This document is bilingual-friendly; the English README is the primary entry point.
+> Project documentation (`README.md`, `TODO.md`) is in Bulgarian for the user.
 
-Blender add-on that builds a realistic furniture material (particleboard / MDF, e.g. EGGER
-decors) from a single decor photo, with a real-world scale in meters.
+Blender add-on, който прави реалистичен материал за мебелни детайли (ПДЧ/МДФ декор, напр. EGGER)
+от една единствена снимка на декора, с реален физически мащаб в метри.
 
-**Target:** Blender **5.x** (developed and tested on 5.2.3 LTS, Python 3.13 — headless). 4.x is not supported.
-**Repo:** `https://github.com/bained/blender-decor-mat` (public, GPL-3.0-or-later)
-
----
-
-## 0. Why the old single-file script failed
-
-| # | Problem | Consequence |
-|---|---------|-------------|
-| 1 | `filepath: StringProperty(...)` instead of `filepath: bpy.props.StringProperty(...)` | `NameError` on import → the add-on never installed |
-| 2 | `assign_to_active: bpy.types.BoolProperty(...)` — `bpy.types` has no `BoolProperty` | same import error |
-| 3 | `bl_info["blender"] = (4, 0, 0)`, the legacy format | invalid for the 5.x pipeline |
-| 4 | No package structure (`__init__.py`), no archive layout for “Install from Disk” | installation invalid |
-| 5 | `mat.use_nodes = True` (deprecated in 5.x) and unchecked `context.active_object.data` | warnings, crash on non-mesh objects |
-| 6 | `mapping.inputs["Scale"] = (1/w, 1/h)` applied to **Object** coordinates | only works with scale 1; plain wrong for UVs |
-| 7 | Noise texture fed by the **same** metric Mapping | uncontrollable noise density |
-| 8 | `Map Range` without `clamp` | roughness > 1 or < 0 |
-| 9 | Roughness variation not aligned with the grain direction | fake “cloudy” highlight |
-| 10 | No UI to re-edit, no settings stored on the material | the material was “locked” after creation |
-| 11 | No tests, no validation, no image error handling | hard to debug |
-
-**Conclusion:** keep the idea and the general graph (TexCoord → Mapping → Image → Principled +
-Noise → Map Range → Roughness) but rewrite it as a real add-on: proper `bpy.props` annotations,
-a package structure, UV/Object modes, separate mappings for texture and noise, grain control,
-settings persisted on the node tree, and a sidebar panel.
+**Целева версия:** Blender **5.x** (тествано на 5.2.3 LTS, Python 3.13 — headless). 4.x не се поддържа.
+**Repo:** `https://github.com/bained/blender-decor-mat` (публично, GPL-3.0-or-later)
+**Локална папка:** `F:\Desktop\tmp\programming\blender\decor_material`
 
 ---
 
-## 1. Definition of done (Phase 1 — COMPLETE ✅)
+## 0. Анализ на стария скрипт (`decor_material.py`) — защо гърми
 
-- [x] **F1** Load a local image (`.webp`, `.png`, `.jpg`, `.jpeg`, `.tif`, `.bmp`) into a
-      `ShaderNodeTexImage` with `sRGB`.
-- [x] **F2** Auto-connect to `Principled BSDF → Base Color` (plus `Alpha` when the image has one).
-- [x] **F3** Real-world scale: **UV mode** (1 UV unit = the whole board) and **Object mode**
-      (object coordinates, scale = 1 / board size). Board presets: EGGER 2800×2070, 4100×1200,
-      1000×1000, custom.
-- [x] **F4** Grain direction: 0/90/180/270° plus `Flip X/Y`.
-- [x] **F5** Subtle roughness variation: `Noise Texture → Map Range` (clamped), separate mapping,
-      control over scale, contrast and base.
-- [x] **F6** Laminate realism: micro bump from the same noise, `Specular IOR Level`, `Coat`.
-- [x] **F7** Assign to the active object (or create only), auto-name from the file name.
-- [x] **F8** Sidebar panel in the 3D Viewport **and** the Shader Editor, with a Refresh button
-      backed by settings persisted on the node tree.
-- [x] **F9** Node Wrangler compatibility (unique node names, `Ctrl+T`, `Ctrl+Shift+T`, `Alt+S`, `Alt+X`).
-- [x] **F10** Optional `Pack` for portable `.blend` files.
-- [x] **F11** Clean under `--background` and under “Install from Disk”; clean `unregister()`.
-- [x] **F12** Headless test suite — **151 checks pass on Blender 5.2.3**.
-- [x] **Live settings** — Roughness / Variation / Specular / Coat (+ Coat Roughness) and
-      Coord / Grain / Tiles / Flip apply instantly via `update=` callbacks, no Refresh needed.
-- [x] `tests/render_live_check.py` — proves with before/after renders that the sliders reach the material.
-- [x] `tests/check_addon_pipeline.py` — enable/disable through the real add-on pipeline.
-- [x] `tests/check_zip_install.py` — install straight from `dist/*.zip`.
-- [x] `tests/render_preview.py` — renders a preview with a real EGGER `.webp`.
-- [x] `tools/make_zip.py` → `dist/decor_material_addon-1.0.0.zip`
-- [x] `README.md` (English) and `README_BG.md` (Bulgarian).
+| # | Проблем | Последица |
+|---|---------|-----------|
+| 1 | Анотации на оператора: `filepath: StringProperty(...)` вместо `filepath: bpy.props.StringProperty(...)` | `NameError` при импорт → add-on-ът не се инсталира/активира |
+| 2 | `assign_to_active: bpy.types.BoolProperty(...)` — `bpy.types` няма `BoolProperty` | същата грешка при импорт |
+| 3 | `bl_info["blender"] = (4, 0, 0)` — старият формат, който 5.x вече не разбира | добавя се в списъка, но legacy pipeline гърми |
+| 4 | Няма пакетна структура (`__init__.py`) и няма archive структура за „Install from Disk“ | инсталацията е невалидна |
+| 5 | `mat.use_nodes = True` (deprecated в 5.x) + `context.active_object.data` без проверка за `None` | warning-и и евентуален crash при не-меш обект |
+| 6 | `mapping.inputs["Scale"]` = (1/w, 1/h) върху **Object** координати | работи само ако обектът е с мащаб 1; при UV координати е напълно грешно |
+| 7 | Noise текстурата е вързана към **същия** Mapping (в метри) → `Noise.Scale = 25` значи шум на всеки 4 см | шумът е неконтролируем (или прекалено едър, или прекалено фин) |
+| 8 | `Map Range` ползва `From Min/Max = 0.2/0.8` без `clamp` | при стойност извън диапазона → Roughness > 1 или < 0 |
+| 9 | Roughness вариантът не е свързан с ориентацията на фладера (по дължината на дървесината) | изкуствен, „облачен“ отблясък |
+| 10 | Няма UI за повторна настройка, няма запис на параметрите върху материала | след създаване материалът е „заключен“ |
+| 11 | Няма тест, няма валидация, няма обработка на грешки при зареждане на изображение | трудно debuggable |
 
-### Bugs found and fixed by the test suite
-
-- `_get_or_new()` missed `Decor Principled.001`: Blender de-duplicates names, so the default
-  `Principled BSDF` / `Material Output` nodes were left behind as duplicates. Names are now
-  released before renaming and the leftover defaults are removed.
-- `image.colors` does not exist (`channels` / `alpha_mode`); alpha is only linked when the image
-  really carries an alpha channel.
-- `bpy.ops` returns `CANCELLED` when an operator reports at `{'ERROR'}` level — normal situations
-  (missing file, no material) now report `WARNING`.
-- `invoke()` overwrote the board size with the operator default (2.80) — the size defaults to
-  `0.0` and is inherited from the panel.
-- `pack_image = False` did not unpack an already loaded datablock (`check_existing`).
-- `space_data.id` in the Shader Editor is the **node tree**, not the material, and
-  `node_tree.id_data` also points at the tree in 5.x — the material is resolved through a
-  `bpy.data.materials` pointer lookup.
-- `_live_apply()` was missing its settings argument, which silently disabled all live updates.
-
-### Verified with a real EGGER `.webp`
-
-`size=(1440, 810)`, `format=WEBP`, `colorspace=sRGB`, `packed=True`, 10 nodes, 12 links.
+**Извод:** запазваме идеята и структурата (TexCoord → Mapping → Image → Principled + Noise → Map Range → Roughness),
+но пренаписваме изцяло като истински add-on с proper `bpy.props` анотации, пакетна структура,
+UV/Object режими, разделени Mapping-и за текстура и за шума, ориентация на фладера,
+persist-нати настройки върху node tree-а + sidebar панел.
 
 ---
 
-## 2. Out of scope for now
+## 1. Цели (Definition of Done)
 
-- Downloading decor images from the EGGER website (the CDN URLs are unstable, and there are ToS questions) — Phase 2.
-- A decor library browser with thumbnails — Phase 2.
-- Generating normal/roughness/AO maps from one photo — Phase 3.
-- Automatic UV unwrapping — that stays a standard Blender workflow.
+- [x] **F1** — Зареждане на локална картинка (`.webp`, `.png`, `.jpg`, `.jpeg`, `.tif`, `.bmp`) в `ShaderNodeTexImage` с `sRGB`.
+- [x] **F2** — Автоматично свързване към `Principled BSDF → Base Color` (+ `Alpha`, ако картинката има alpha канал).
+- [x] **F3** — Реален мащаб в метри: **UV режим** (1 UV единица = цялата плоча) и **Object режим**
+      (Object координати, мащаб = 1/размер на плочата → текстурата не зависи от UV-та на обекта).
+      Пресети за плочи: EGGER 2800×2070 mm, 4100×1200 mm (HPL), 1000×1000 mm, custom.
+- [x] **F4** — Ориентация на фладера: 0° / 90° / 180° / 270° + flip по X/Y (защото посоката на фладера
+      трябва да съвпада между всички детайли на гардероба).
+- [x] **F5** — Лека Roughness вариация: `Noise Texture → Map Range` (clamp), отделен Mapping за шума,
+      контрол на мащаб/Z-канал/контраст/база.
+- [x] **F6** — Реализъм на ламината: микро bump от същия noise (опция), `Specular IOR Level`, `Coat` (опция),
+      маска по luminance на картинката (опция — тъмните жилки са матови, светлите — лъскави).
+- [x] **F7** — Назначаване на материала на активния обект (или само създаване) + автоматично име от името на файла.
+- [x] **F8** — Sidebar панел (`3D Viewport` и `Shader Editor`) с всички параметри + бутон „Refresh“,
+      който обновява съществуващ материал по зададените стойности (persist върху node tree-а).
+- [x] **F9** — Съвместимост с Node Wrangler (да не се бърка с неговите оператори и labels; подредба на възлите
+      такава, че NW `Ctrl+T`, `Ctrl+Shift+T`, `Alt+S`, `Alt+X` да работят върху нашия сетъп).
+- [x] **F10** — Опция „Pack image“ (за .blend файлове, които се местят между машини).
+- [x] **F11** — Без грешки при `--background` и при `Install from Disk`; чист `unregister()`.
+- [x] **F12** — Тест-скрипт `tests/run_tests.py`, който се пуска headless и валидира всяка от горните точки.
+
+## 2. Извън обхват (засега)
+
+- Сваляне на картинки директно от сайта на EGGER (CDN URL-ите са променливи, има и ToS) — Phase 2.
+- N-Panel каталог с декори и thumbnails — Phase 2.
+- Автоматично генериране на Normal/Roughness/AO карти от една снимка — Phase 3.
+- UV разгъване на гардероба (това си остава стандартен Blender workflow / Box UV).
 
 ---
 
-## 3. Phase 2 — workflow quality of life
+## 3. Структура на проекта
 
-- [ ] Decor library (`decor_library/`) with a thumbnail panel
-- [ ] One shared image datablock for every material made from the same decor
-- [ ] EGGER decor code presets (H1334, U702, F274 …) with the correct board size
-- [ ] Batch: one click → material for every selected object
-- [ ] Auto-rotate the grain along the long side of a part
-
-## 4. Phase 3 — realism
-
-- [ ] Normal map generated from luminance (Sobel) for micro structure
-- [ ] Optional ambient occlusion from the photo
-- [ ] A test scene (wardrobe) plus render comparison
-- [ ] Mark the material as an Asset Browser asset
-
----
-
-## 5. Test plan (`tests/run_tests.py`, headless)
-
-```bash
-blender --background --factory-startup --python tests/run_tests.py
+```
+decor_material/
+├─ TODO.md
+├─ README.md
+├─ decor_material.py                 # СТАРИЯТ скрипт — оставен за референция (не се инсталира)
+├─ decor_material_addon/             # ← тази папка се архивира и се инсталира
+│  ├─ __init__.py                    # bl_info, register/unregister
+│  ├─ constants.py                   # пресети (плочи), формати, версия helper-и
+│  ├─ properties.py                  # PropertyGroup + Scene pointer
+│  ├─ material_builder.py            # чистата логика: изгражда/обновява node tree
+│  ├─ operators.py                   # DECOR_OT_create_from_image / _refresh / _apply_to_selected
+│  └─ ui.py                          # панели: 3D Viewport + Shader Editor
+├─ tests/
+│  ├─ run_tests.py                   # headless тест-рънър
+│  └─ assets/                        # тестови изображения
+└─ decor_library/ (опционално, Phase 2)
 ```
 
-What it checks:
+## 4. Дизайн на node графа (v1)
 
-1. The add-on registers/unregisters/re-registers without raising.
-2. `bl_info["blender"]` is a valid tuple, targets 5.x and is <= the running version.
-3. The operator creates a material with the expected nodes and links
-   (Base Color ← Image, Roughness ← Map Range).
-4. The image is `sRGB`, has the right path, and is packed when requested.
-5. Scale: Object mode → `Mapping.Scale == (1/w, 1/h, 1)`; UV mode → `vector_type == 'POINT'`.
-6. Grain: 90° → `Mapping.Rotation.z == pi/2`; Flip X → negative `Scale.x`.
-7. `Map Range` is clamped and `To Min/Max` stay in [0, 1]; the noise mapping differs from the texture mapping.
-8. Assignment to the active object works; repeated calls never duplicate nodes (idempotency).
-9. `refresh` re-applies the current settings; live updates keep the node and link count stable.
-10. Running without an active object or on a foreign material never raises.
+```
+UV/Object ──► Mapping_Tex ──► Image Texture(sRGB) ──┬─► Base Color
+ (мащаб 1/плоча,                                     └─► Alpha (опция)
+  rotation = фладер)
+
+Mapping_Tex ──► Mapping_Noise (собствен мащаб) ──► Noise Texture ──► Map Range (clamp)
+                                                                 ├─► Roughness
+                                                                 └─► Bump (микро, опция)
+```
+
+- `Mapping_Tex.vector_type` = `POINT` в UV режим / `TEXTURE` в Object режим.
+- Rotation по Z = ориентация на фладера.
+- Шумът ползва същите координати (за да е „закован“ за декора), но със собствен мащаб в брой повторения.
+- Всички стойности се пазят и в `node_tree["decormat_*"]` IDProperties → панелът може да обнови материала
+  и след презареждане на .blend.
 
 ---
 
-## 6. Notes from Blender 5.2.3
+## 5. План по стъпки
 
-- `Principled BSDF` inputs (5.2): `Base Color, Metallic, Roughness, IOR, Alpha, Thin Wall, Normal,
-  Weight, Diffuse Roughness, Subsurface *, Specular IOR Level, Specular Tint, Anisotropic *,
-  Transmission Weight, Coat *, Sheen *, Emission Color, Emission Strength, Thin Film *`
-  → sockets are always looked up **by name**, never by index.
-- `Map Range`: inputs `Value, From Min, From Max, To Min, To Max, Steps`; has a `clamp` property.
+### Phase 1 — MVP (ЗАВЪРШЕНА ✅)
+- [x] Анализ на стария скрипт и на API-то на Blender 5.2 (socket имена, colorspace, оператори)
+- [x] `constants.py` — пресети за плочи, разширения, helper-и
+- [x] `properties.py` — `DecorMaterialSettings` PropertyGroup (път до картинка, плоча, ориентация, roughness, realism)
+- [x] `material_builder.py` — `create_decor_material()` (идемпотентен: създава или обновява)
+- [x] `operators.py` — `decor.create_from_image` (file browser), `decor.refresh_material`, `decor.load_from_material`, `decor.apply_to_selected`
+- [x] `ui.py` — панели в 3D Viewport (`N > Decor Mat`) и Shader Editor (`N > Decor Mat`)
+- [x] `__init__.py` — `bl_info`, регистрация, cleanup при unregister
+- [x] `tests/run_tests.py` — headless валидация: **151/151 проверки минават на Blender 5.2.3**
+- [x] **Живи настройки** — Roughness / Variation / Specular / Coat (+ Coat Roughness) се прилагат
+      моментално през `update=` колбек, без Refresh (важно за Rendered изглед)
+- [x] `tests/render_live_check.py` — доказва с рендер преди/след, че слайдерите пипат материала без Refresh
+- [x] `tests/check_addon_pipeline.py` — инсталация/включване/изключване през реалния pipeline
+- [x] `tests/check_zip_install.py` — инсталация от `dist/*.zip` (еквивалент на Install from Disk)
+- [x] `tests/render_preview.py` — рендер с реален EGGER `.webp` (1440×810) в `tests/output/`
+- [x] `tools/make_zip.py` → `dist/decor_material_addon-1.0.0.zip`
+- [x] `README.md` — инсталация и употреба (бг)
+
+**Намерени и поправени бъгове по време на тестовете:**
+- `_get_or_new()` хващаше `Decor Principled.001` — при преименуване Blender дедупликира имената →
+  оставаха дублирани `Principled BSDF` / `Material Output`. Сега имената се освобождават преди
+  преименуване + изтриване на излишните default възли.
+- `image.colors` не съществува (`channels`/`alpha_mode`) → alpha се свързва само при реален alpha канал.
+- `bpy.ops` връща `CANCELLED` при `report({'ERROR'})` → за нормални ситуации (липсва файл,
+  няма материал) се ползва `WARNING`.
+- `invoke()` презаписваше размера на плочата с default-а на оператора (2.80) →
+  размерът е `0.0` по подразбиране и се наследява от панела.
+- `pack_image = False` не разопаковаше вече зареден image datablock (check_existing) → сега
+  се разопакова изрично.
+- `space_data.id` в Shader Editor е **node tree**, не материалът; `node_tree.id_data` също сочи
+  към дървото в 5.x → материалът се намира чрез `bpy.data.materials` lookup по pointer.
+
+**Проверено с реалния EGGER `.webp`:**
+`size=(1440, 810)`, `format=WEBP`, `colorspace=sRGB`, `packed=True`, 10 възела, 12 връзки.
+
+
+### Phase 2 — Workflow удобства
+- [ ] Библиотека с декори (`decor_library/`) + панел с thumbnails
+- [ ] Един image datablock за всички материали на един декор („link image data“)
+- [ ] Пресет за EGGER декор по код (H1334, U702, F274…) с правилен размер на плочата
+- [ ] Batch: един клик → материал за всички избрани обекти от един декор
+- [ ] Автоматично завъртане на фладера по дългата страна на детайла
+
+### Phase 3 — Реализъм
+- [ ] Генериране на Normal map от luminance (Sobel) за микроструктура
+- [ ] Опционален Ambient Occlusion от картинката
+- [ ] Тестова сцена (гардероб) за визуална проверка + рендер сравнение
+- [ ] Експорт на материала като Asset Browser asset
+
+---
+
+## 6. Тест план (`tests/run_tests.py`, headless)
+
+Стартиране:
+```powershell
+& 'V:\installed\blender-5.2.3-windows-x64\blender.exe' --background --factory-startup --python tests\run_tests.py
+```
+
+Проверки:
+1. Add-on-ът се регистрира без изключение (`register()` / `unregister()` / повторно `register()`).
+2. `bl_info["blender"]` е валиден кортеж и <= текущата версия.
+3. Операторът създава материал с очакваните възли и връзки (Base Color ← Image, Roughness ← Map Range).
+4. Image е с `sRGB`, правилен `filepath`, и (опция) е packed.
+5. Мащаб: Object режим → `Mapping.Scale == (1/w, 1/h, 1)`; UV режим → `vector_type == 'POINT'`.
+6. Ориентация: 90° → `Mapping.Rotation.z == pi/2`; flip X → отрицателен `Scale.x`.
+7. Map Range е с clamp и `To Min/Max` в [0, 1]; noise Mapping е с различен мащаб от текстурния.
+8. Назначаване на активен обект; повторно извикване не дублира възли (идемпотентност).
+9. `refresh` променя материала според новите настройки.
+10. Работа без активен обект не гърми.
+
+---
+
+## 7. Бележки / открития от Blender 5.2.3
+
+- `Principled BSDF` inputs (5.2): `Base Color, Metallic, Roughness, IOR, Alpha, Thin Wall, Normal, Weight,
+  Diffuse Roughness, Subsurface *, Specular IOR Level, Specular Tint, Anisotropic *, Transmission Weight,
+  Coat *, Sheen *, Emission Color, Emission Strength, Thin Film *`
+  → ползваме **имена**, не индекси (индексите се менят между версии).
+- `Map Range`: inputs `Value, From Min, From Max, To Min, To Max, Steps`; има `clamp` property.
 - `Mapping`: `vector_type` ∈ `POINT | TEXTURE | VECTOR | NORMAL`.
 - `ShaderNodeTexImage.interpolation` ∈ `Linear | Closest | Cubic | Smart`.
-- Colorspaces `sRGB` and `Non-Color` are available.
-- `bpy.data.images.load(..., check_existing=True)` returns the **same** datablock, which is safe
-  to share between materials.
-- `.webp` loads correctly (verified with the real EGGER file).
-- Node Wrangler ships as a **core add-on** in 5.2 (`addons_core/node_wrangler`); enable it with
-  `addon_utils.enable("node_wrangler")`. Its IDs: `node.nw_select_parent_child`,
-  `node.nw_swap_links`, `node.nw_add_textures_for_principled` (Ctrl+Shift+T),
-  `node.nw_add_texture` (Ctrl+T), `node.nw_reset_nodes`.
-- `Material.use_nodes` is deprecated in 5.x (removed in 6.0) → set conditionally.
-- Blender 5.2 ships with Python 3.13.
+- Colorspaces `sRGB` и `Non-Color` са налични.
+- `bpy.data.images.load(..., check_existing=True)` връща **същия** datablock → безопасно за много материали.
+- `.webp` се зарежда коректно (тествано с реалния EGGER файл, 1440×810, `file_format = 'WEBP'`).
+- Node Wrangler е **вграден като core add-on** в 5.2 (`addons_core/node_wrangler`), включва се с
+  `addon_utils.enable("node_wrangler")`; ID-та: `node.nw_select_parent_child`, `node.nw_swap_links`,
+  `node.nw_add_textures_for_principled` (Ctrl+Shift+T), `node.nw_add_texture` (Ctrl+T), `node.nw_reset_nodes`.
+  Панелът му е `NODE_PT_nw_node_wrangler` в категория „Node Wrangler“ → нашата категория е отделна.
+- `Material.use_nodes` е deprecated в 5.x (премахва се в 6.0) → подаваме го условно.
+- Blender 5.2 идва с Python 3.13.
+
+

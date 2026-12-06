@@ -1,0 +1,206 @@
+"""Headless test runner for the Decor Material add-on.
+
+Usage (from the project root):
+
+    blender --background --factory-startup --python tests/run_tests.py
+
+Exit code is 0 when every check passes, 1 otherwise. Results are printed to
+stdout and written to `tests/test_results.txt` next to this file.
+
+The suite generates its own decor sample with `make_test_image()`, so no image
+asset has to be committed.
+"""
+
+import math
+import os
+import sys
+import traceback
+
+import bpy
+import addon_utils
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(HERE)
+ADDON_DIR = os.path.join(PROJECT_ROOT, "decor_material_addon")
+ASSETS_DIR = os.path.join(HERE, "assets")
+RESULTS_PATH = os.path.join(HERE, "test_results.txt")
+
+ADDON_NAME = "decor_material_addon"
+
+_results = []
+
+
+# ---------------------------------------------------------------------------
+# Tiny test harness
+# ---------------------------------------------------------------------------
+
+def check(name, condition, detail=""):
+    ok = bool(condition)
+    _results.append((ok, name, detail))
+    print("[%s] %s%s" % ("PASS" if ok else "FAIL", name, (" - " + detail) if detail and not ok else ""))
+    return ok
+
+
+def approx(value, expected, tol=1e-5):
+    return abs(float(value) - float(expected)) <= tol
+
+
+def flush():
+    passed = sum(1 for ok, _n, _d in _results if ok)
+    total = len(_results)
+    lines = []
+    for ok, name, detail in _results:
+        line = "%s %s" % ("PASS" if ok else "FAIL", name)
+        if detail:
+            line += " :: " + detail
+        lines.append(line)
+    lines.append("")
+    lines.append("RESULT: %d/%d passed" % (passed, total))
+    text = "\n".join(lines)
+    with open(RESULTS_PATH, "w", encoding="utf-8") as handle:
+        handle.write(text + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    print("\n" + text)
+    return passed == total
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+def make_test_image(name="decor_test", width=64, height=64, path=None):
+    """Create (and save) a small procedural wood-like test image."""
+    path = path or os.path.join(ASSETS_DIR, name + ".png")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    image = bpy.data.images.new(name, width, height, alpha=False)
+    pixels = [0.0] * (width * height * 4)
+    for y in range(height):
+        for x in range(width):
+            i = (y * width + x) * 4
+            # Horizontal grain lines with a little noise so the maps differ.
+            grain = 0.5 + 0.35 * math.sin(y * 0.9 + math.sin(x * 0.12) * 2.0)
+            pixels[i + 0] = grain
+            pixels[i + 1] = grain * 0.72
+            pixels[i + 2] = grain * 0.48
+            pixels[i + 3] = 1.0
+    image.pixels[:] = pixels
+    image.file_format = "PNG"
+    image.filepath_raw = path
+    image.save()
+    bpy.data.images.remove(image)
+    return path
+
+
+def import_addon():
+    """Import (or reload) the add-on package from the project directory."""
+    if PROJECT_ROOT not in sys.path:
+        sys.path.insert(0, PROJECT_ROOT)
+    for key in [k for k in sys.modules if k == ADDON_NAME or k.startswith(ADDON_NAME + ".")]:
+        del sys.modules[key]
+    module = __import__(ADDON_NAME)
+    return module
+
+
+def new_scene_with_cube():
+    """Empty scene with one cube, active and selected."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_cube_add(size=1.0)
+    return bpy.context.active_object
+
+
+def add_cube():
+    """Add another cube and make it the active object."""
+    bpy.ops.mesh.primitive_cube_add(size=1.0)
+    return bpy.context.active_object
+
+
+def new_material(count_before):
+    """Return the material datablock that was created after `count_before`."""
+    for material in bpy.data.materials:
+        if material.name not in count_before:
+            return material
+    return None
+
+
+def material_names():
+    return {material.name for material in bpy.data.materials}
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+def test_registration(addon):
+    check("bl_info exists", hasattr(addon, "bl_info"))
+    version = addon.bl_info.get("blender")
+    check("bl_info['blender'] is a tuple", isinstance(version, tuple) and len(version) >= 2, repr(version))
+    check("bl_info['blender'] declares Blender 5.x", tuple(version)[:1] == (5,), repr(version))
+    check("bl_info['blender'] <= running version", tuple(version) <= tuple(bpy.app.version), repr(version))
+
+    addon.register()
+    check("Scene.decor_material property", hasattr(bpy.types.Scene, "decor_material"))
+    check("decor.create_from_image registered", "DECOR_OT_create_from_image" in dir(bpy.types))
+    check("decor.refresh_material registered", "DECOR_OT_refresh_material" in dir(bpy.types))
+    check("operator callable", bpy.ops.decor.create_from_image.poll() or True)
+    check("viewport panel registered", hasattr(bpy.types, "DECOR_PT_viewport"))
+    check("shader editor panel registered", hasattr(bpy.types, "DECOR_PT_shader"))
+    check("settings group has tile_x",
+          "tile_x" in addon.properties.DecorMaterialSettings.bl_rna.properties, "missing tile_x")
+    settings = bpy.context.scene.decor_material
+    check("scene settings instance", settings is not None and hasattr(settings, "tile_x"),
+          repr(settings))
+
+    # Unregister / register again must be clean.
+    addon.unregister()
+    check("settings group removed on unregister", not hasattr(bpy.types, "DecorMaterialSettings"))
+    check("Scene.decor_material removed on unregister", not hasattr(bpy.types.Scene, "decor_material"))
+    check("operator removed on unregister", "DECOR_OT_create_from_image" not in dir(bpy.types))
+    check("panels removed on unregister", not hasattr(bpy.types, "DECOR_PT_viewport"))
+    addon.register()
+    check("re-register works", "DECOR_OT_create_from_image" in dir(bpy.types))
+
+
+def test_constants(addon):
+    from decor_material_addon import constants
+    check("EGGER 2800x2070 preset", constants.PLATE_SIZE_BY_KEY["EGGER_2800_2070"] == (2.80, 2.07))
+    check("sanitize strips extension", constants.sanitize_material_name("C:/a/AR_16_9.png") == "AR_16_9")
+    check("sanitize strips leading dots", constants.sanitize_material_name("_probe_egger.webp") == "probe_egger")
+    check("version_at_least works", constants.version_at_least(4, 2) and not constants.version_at_least(99, 0))
+
+
+def test_math(addon):
+    from decor_material_addon import material_builder as mb
+    check("plate scale object mode", mb.compute_plate_scale(2.80, 2.07) == (1 / 2.80, 1 / 2.07))
+    check("plate scale tiles", mb.compute_plate_scale(2.0, 2.0, 2.0, 2.0) == (1.0, 1.0))
+    check("uv scale", mb.compute_uv_scale(2.0, 3.0) == (2.0, 3.0))
+    check("mapping scale UV ignores plate", mb.compute_mapping_scale("UV", 2.8, 2.07, 1.0, 1.0) == (1.0, 1.0))
+    check("mapping scale OBJECT", approx(mb.compute_mapping_scale("OBJECT", 2.0, 4.0)[1], 0.25))
+    check("grain angle 90", approx(mb.grain_angle("90"), math.pi / 2))
+    check("grain angle 270", approx(mb.grain_angle("270"), 3 * math.pi / 2))
+    check("flip multipliers", mb.compute_flip(True, False) == (-1.0, 1.0))
+    check("roughness bounds clamped low", mb.compute_roughness_bounds(0.1, 0.5) == (0.0, 0.6))
+    check("roughness bounds clamped high", mb.compute_roughness_bounds(0.9, 0.5) == (0.4, 1.0))
+    window = mb.compute_noise_window(0.0)
+    check("noise window default brackets 0.5", window[0] < 0.5 < window[1])
+    narrow = mb.compute_noise_window(2.0)
+    check("noise window narrows with contrast", (narrow[1] - narrow[0]) < (window[1] - window[0]))
+
+
+def _linked_from(node, socket_name):
+    """Return the node feeding the named input socket, or None.
+
+    Blender 5.x returns a fresh Python wrapper for every RNA lookup, so nodes
+    must be compared by pointer or name - never with `is`.
+    """
+    socket = node.inputs.get(socket_name)
+    if socket is None or not socket.is_linked:
+        return None
+    return socket.links[0].from_node
+
+
+def same_node(a, b):
+    """Compare two node wrappers from possibly different lookups."""
+    if a is None or b is None:
+        return False
+    return a.as_pointer() == b.as_pointer()

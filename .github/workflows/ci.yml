@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    name: Syntax check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Parse every Python file
+        run: python tools/check_syntax.py
+
+  package:
+    name: Build and verify release archive
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build the zip
+        run: python tools/make_zip.py
+      - name: Verify the zip matches the sources
+        run: python tools/verify_zip.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: decor_material_addon
+          path: dist/*.zip
+
+  blender-tests:
+    name: Headless tests (Blender 5.x)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget xz-utils libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libsm6
+          wget -q https://download.blender.org/release/Blender5.0/blender-5.0.0-linux-x64.tar.xz -O blender.tar.xz
+          tar -xf blender.tar.xz
+          echo "BLENDER_BIN=$(pwd)/blender-5.0.0-linux-x64/blender" >> "$GITHUB_ENV"
+      - name: Version
+        run: "$BLENDER_BIN --version"
+      - name: Run the test suite
+        run: "$BLENDER_BIN --background --factory-startup --python tests/run_tests.py"
+      - name: Show results
+        if: always()
+        run: cat tests/test_results.txt || true
